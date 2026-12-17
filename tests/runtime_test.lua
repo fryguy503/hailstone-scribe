@@ -3,7 +3,7 @@ package.path = "scribe/?.lua;" .. package.path
 local t = 200000
 local bridge, saved, bind = {}, {}
 local actor = {name="Vell", level=65, class=2, zone=1, scope="server-one", server="Frostmere"}
-local cursor, offer, denied
+local cursor, offer, denied, resolved, learned
 local function clone(data)
     if type(data) ~= "table" then return data end
     local out = {}
@@ -24,9 +24,11 @@ package.loaded.hailstone = {
 }
 local source = {
     identity = function() return clone(actor) end,
-    book = function() if not denied then return {[7]=true} end end,
+    book = function() if not denied then return {[7]=true,[8]=learned and "discipline" or nil} end end,
     bags = function() if not denied then return {[9]={item=80, count=1}} end end,
     spell = function(id)
+        if id == 8 then return {id=id,name="Guard",levels={[2]=60},discipline=true,rank=1} end
+        if id == 60002 and resolved then return {id=id,name="Effect",levels={[2]=255}} end
         if id < 13 or id == 60001 then return {id=id,name="Spell "..id,levels={[2]=60},rank=1} end
     end,
     merchant = function() return clone(offer) end,
@@ -59,6 +61,25 @@ assert(bridge.revision()==false)
 bind("book")
 v = bridge.view(v.query)
 assert(v.query.tab=="book" and v.total==12 and v.actual==1 and v.count==11)
+
+-- Learning a tome changes ownership on the next book poll without reopening Scribe.
+learned = true
+pulse(10)
+v = bridge.view(v.query)
+assert(v.actual==2 and v.count==10)
+bind("refresh")
+pulse()
+local snapshot = saved[actor.scope].people.Vell
+assert(snapshot.combatScanned and snapshot.book[8]=="discipline")
+bind("8")
+pulse()
+v = bridge.view(v.query)
+assert(v.detail.discipline and v.people[1].status=="Already known")
+learned = false
+bind("refresh")
+pulse()
+v = bridge.view(v.query)
+assert(v.people[1].status=="Can learn")
 
 -- A merchant and an item display arrive after startup, including an extended ID.
 offer = {name="Teller",zone="Hall",items={{id=9,item=80,price=1150,qty=3}}}
@@ -108,6 +129,22 @@ bind("60001")
 pulse()
 v = bridge.view(v.query)
 assert(v.detail.id==60001)
+-- A direct lookup can resolve an unknown scroll to an unusable effect.
+bridge.action(v.query.session,"display",60002,161,44)
+pulse()
+v = bridge.view(v.query)
+assert(v.detail.id==60002 and v.people[1].status=="Unknown")
+resolved = true
+bind("60002")
+pulse()
+v = bridge.view(v.query)
+assert(v.count==0 and not v.detail)
+bind("book")
+v = bridge.view(v.query)
+cursor = {id=60002,item=161}
+pulse()
+v = bridge.view(v.query)
+assert(v.query.tab=="book")
 for _=1,301 do pulse(0) end
 assert(bridge.view(v.query).progress==100)
 -- An edit queued in the same pulse as zoning must survive a busy snapshot.

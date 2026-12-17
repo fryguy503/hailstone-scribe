@@ -47,13 +47,14 @@ local store, other = Store.new(mq), Store.new(mq)
 local world = 'Profile/../: ?*|<1>\0Frostmere'
 assert(next(assert(store.load(world))) == nil)
 assert(next(assert(other.load(world))) == nil)
-local roster = {Aelira = {book = {[102] = true}, seen = 42}}
+local roster = {Aelira = {book = {[102] = true, [105] = "discipline"}, combatScanned = true, seen = 42}}
 assert(store.save(world, roster))
 local file = lastPath
 assert(file:match('^mock/settings/snapshot%-%x+%.lua$'))
 roster.Aelira.seen = 43
 local loaded = assert(store.load(world))
 assert(loaded.Aelira.seen == 42 and loaded.Aelira.book[102])
+assert(loaded.Aelira.combatScanned and loaded.Aelira.book[105] == "discipline")
 assert(store.save(world .. ' B', {another = true}))
 assert(lastPath ~= file and assert(store.load(world .. ' B')).another)
 

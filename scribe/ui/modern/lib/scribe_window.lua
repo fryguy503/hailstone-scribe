@@ -180,7 +180,7 @@ local function stock(r)
 end
 local function stockTip(r)
     if not ui.IsItemHovered() then return end
-    local tip = {r.name .. "   #" .. r.id, rank(r.rank)}
+    local tip = {r.name .. "   #" .. r.id, (r.discipline and "Discipline    " or "")..rank(r.rank)}
     if r.vendor then
         local m = r.vendor
         tip[#tip+1] = m.name.." · "..m.zone.." · "..age(m.at)
@@ -190,8 +190,13 @@ local function stockTip(r)
     ui.SetTooltip(table.concat(tip,"\n"))
 end
 
+local function itemName(r,x,y,width)
+    text(x,r.discipline and y-8 or y,r.name,r.done and C.faint or C.text,F.small,width)
+    if r.discipline then text(x,y+9,"Discipline",C.heading,F.tiny) end
+end
+
 local function inspector()
-    text(6,53,"Scrolls  "..v.count,C.text,F.normal)
+    text(6,53,"Library  "..v.count,C.text,F.normal)
     combo("source",126,50,132,"Seen here",{"Catalog","In bags","Alt stock","Vendors"})
     field("search",4,82,254,"Search by name or ID")
     rect(270,45,1,506,C.ink,0.16)
@@ -202,14 +207,14 @@ local function inspector()
         end
         stockTip(r)
         icon(10,y+4,32,r)
-        text(50,y+12,r.name,C.text,F.small,183)
+        itemName(r,50,y+12,183)
         if r.qty then symbol("cart",235,y+12,C.accent) end
     end
     pager(7,522,247,"page",v.page,v.pages)
     local d = v.detail
     if not d then
-        text(310,183,"No scrolls found",C.heading,F.large)
-        text(310,220,"Inspect a scroll, visit a merchant or choose Catalog to browse class spells.",C.muted)
+        text(310,183,"No matches found",C.heading,F.large)
+        text(310,220,"Inspect a scroll or tome, visit a merchant or choose Catalog to browse.",C.muted)
         if button("catalog",310,262,156,28,"Browse catalog",bright) then
             q.source,q.search="Catalog",nil
             changed()
@@ -224,13 +229,14 @@ local function inspector()
     end
     local levels = #names>0 and table.concat(names,"   ·   ") or "No class information"
     text(371,86,levels,C.muted,F.small,435)
-    text(371,105,"#"..d.id.."    "..rank(d.rank)..(d.observed and "" or "    Catalog only"),C.heading,F.tiny)
+    local kind = d.discipline and "Discipline    " or ""
+    text(371,105,kind.."#"..d.id.."    "..rank(d.rank)..(d.observed and "" or "    Catalog only"),C.heading,F.tiny,435)
     toggle(d,825,69,126,"selected")
     rect(287,135,665,1,C.ink,0.16)
     text(288,151,"Who needs this?",C.text,F.normal)
     pager(547,148,135,"rosterPage",v.rosterPage,v.rosterPages)
     combo("status",790,148,162,"All characters",words)
-    header(286,182,667,{{10,"Character"},{156,"Class"},{273,"Level"},{339,"Req."},{406,"Status"},{570,"Book age"}})
+    header(286,182,667,{{10,"Character"},{156,"Class"},{273,"Level"},{339,"Req."},{406,"Status"},{570,"Checked"}})
     for i,p in ipairs(v.people) do
         local y = 209 + (i-1)*33
         if rowHit("person"..i,286,y,667,33,i) then go("book",p.name) end
@@ -280,9 +286,9 @@ local function spellbook()
         end
     end
     text(7,92,class(v.class).."   Level "..v.level.."     Book · "..age(v.bookAt),C.muted,F.small,319)
-    text(370,48,"Spellbook completion",C.heading,F.normal)
+    text(370,48,v.noCombat and "Spellbook only" or "Spells and disciplines",C.heading,F.normal)
     if v.unavailable or v.total==0 then
-        text(370,82,v.unavailable and (v.unavailable.." book · missing spells cannot be confirmed") or "No class spells indexed yet",C.muted)
+        text(370,82,v.unavailable and (v.unavailable.." book · missing entries cannot be confirmed") or "No entries indexed yet",C.muted)
     else
         local fraction = v.actual / v.total
         text(946,48,math.floor(100*fraction+0.5).."%",C.text,F.normal,nil,"right")
@@ -292,8 +298,8 @@ local function spellbook()
         text(946,93,(v.total-v.actual).." missing",C.muted,F.small,nil,"right")
     end
     rect(3,121,949,1,C.ink,0.15)
-    field("search",5,136,207,"Search spells")
-    if not v.unavailable then combo("kind",221,136,123,"All spells",{"Missing","Known","Learn later"}) end
+    field("search",5,136,207,"Search spells and disciplines")
+    if not v.unavailable then combo("kind",221,136,123,"All statuses",{"Missing","Known","Learn later"}) end
     combo("rank",353,136,118,"All ranks",v.ranks,rank)
     text(487,140,"Level",C.muted)
     field("lo",530,136,51,"1",true)
@@ -303,12 +309,12 @@ local function spellbook()
         q.observed = not q.observed
         changed()
     end
-    hover("Switch between all class-level records and spells seen on this server. A catalog entry does not guarantee a scroll.")
+    hover("Switch between the class catalog and entries seen on this server. Some entries may be unobtainable.")
     if button("reset",846,134,105,25,"Reset") then
         q.search,q.lo,q.hi,q.kind,q.rank,q.role,q.observed=nil,nil,nil,nil,nil,nil,nil
         changed()
     end
-    header(3,175,948,{{10,"Spell"},{302,"Rank"},{411,"Level"},{477,"Status"},{605,"In bags"},{689,"Unit price"},{835,"Shopping list"}})
+    header(3,175,948,{{10,"Name"},{302,"Rank"},{411,"Level"},{477,"Status"},{605,"In bags"},{689,"Unit price"},{835,"Shopping list"}})
     if rowHit("sort",3,175,453,27) then q.byName=not q.byName; changed() end
     text(q.byName and 55 or 453,181,"^",C.accent)
     for i,r in ipairs(v.rows) do
@@ -316,7 +322,11 @@ local function spellbook()
         if rowHit("book"..i,3,y,824,33,i) then go("inspector",nil,r) end
         stockTip(r)
         icon(10,y+2,29,r)
-        text(47,y+9,r.name,C.text,F.small,249)
+        text(47,y+9,r.name,C.text,F.small,r.discipline and 167 or 249)
+        if r.discipline then
+            rect(220,y+6,75,21,C.accent,0.13,4)
+            text(257,y+9,"Discipline",C.heading,F.tiny,71,"center")
+        end
         text(305,y+9,rank(r.rank),C.muted)
         text(414,y+9,r.level)
         badge(480,y+9,r.status)
@@ -325,9 +335,10 @@ local function spellbook()
         toggle(r,837,y+3,106,i)
     end
     if #v.rows==0 then
-        text(12,228,(q.lo or 1)>(q.hi or 254) and "Minimum level exceeds maximum." or "No matching spells.",C.muted)
+        text(12,228,(q.lo or 1)>(q.hi or 254) and "Minimum level exceeds maximum." or "No matching entries.",C.muted)
     end
-    text(7,543,v.count.." spells   ·   Exact spell IDs",C.muted,F.tiny)
+    text(7,543,v.noCombat and ("Run Scribe on "..v.character.." to check Combat Abilities.") or
+        (v.count.." entries   ·   Exact spell IDs"),v.noCombat and C.gold or C.muted,F.tiny,725)
     pager(756,537,190,"page",v.page,v.pages)
 end
 
@@ -340,10 +351,10 @@ local function shop()
         q.browse,q.search,q.vendor=true,nil,nil; changed()
         return
     end
-    field("search",319,54,272,"Search scrolls")
+    field("search",319,54,272,"Search scrolls and tomes")
     if q.browse then combo("vendor",604,54,346,"All vendors",v.vendors)
-    else text(948,58,"Best price seen per scroll",C.muted,F.small,nil,"right") end
-    header(3,94,948,{{9,q.browse and "Scroll" or "Done"},{57,q.browse and "" or "Scroll"},{272,"Vendor"},
+    else text(948,58,"Best price seen per item",C.muted,F.small,nil,"right") end
+    header(3,94,948,{{9,q.browse and "Item" or "Done"},{57,q.browse and "" or "Item"},{272,"Vendor"},
         {449,"Unit price"},{583,"Bags"},{638,"Alt stock · last seen"},{800,q.browse and "Stock" or "Qty"},{881,q.browse and "List" or "Need"}})
     for i,r in ipairs(v.rows) do
         local y = 121 + 47*(i-1)
@@ -355,7 +366,7 @@ local function shop()
             hover("Mark this row collected")
         end
         icon(left+1,y+7,32,r)
-        text(left+41,y+15,r.name,r.done and C.faint or C.text,F.small,223-left)
+        itemName(r,left+41,y+15,223-left)
         local m = r.vendor
         if m then
             text(275,y+6,m.name,C.text,F.small,169)
@@ -381,8 +392,8 @@ local function shop()
         end
     end
     if #v.rows==0 then
-        text(13,153,q.browse and "No matching offers. Visit a merchant with scrolls to record prices." or
-            "No matching scrolls. Add spells in the inspector, spellbook or vendor browser.",C.muted)
+        text(13,153,q.browse and "No matching offers. Visit a merchant with scrolls or tomes to record prices." or
+            "No matching items. Add items in the inspector, spellbook or vendor browser.",C.muted)
     end
     rect(5,504,943,1,C.ink,0.15)
     text(9,517,"Full list estimate",C.heading,F.normal)
@@ -394,8 +405,8 @@ local function shop()
 end
 
 local hints = {
-    inspector="Select a character to view their book. Inspect a scroll or put one on your cursor to select it.",
-    book="Class catalog includes possible spells. Choose Observed spells to limit results to this server.",
+    inspector="Select a character to view their book. Inspect a scroll or tome to select it.",
+    book="The class catalog includes spells and disciplines. Choose Observed spells to limit results to this server.",
     shop="Prices and stock are last seen. Alt copies are not deducted. Hover a row for details."
 }
 local function body()

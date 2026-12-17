@@ -29,15 +29,26 @@ local function required(spell, class)
     if n and n > 0 and n < 255 then return n end
 end
 
+local function hasCaster(spell)
+    for i = 1, 16 do
+        if required(spell, i) then return true end
+    end
+    return false
+end
+
 function L:register(spell, force)
     if not spell or not valid(spell.id) then return end
-    if not force then
-        if spell.skill then return end
-        local caster = false
-        for i = 1, 16 do
-            if required(spell, i) then caster = true break end
+    if not force and not spell.levels then return end
+    -- An observed scroll can have unknown metadata, but 255 means the class cannot learn it.
+    if spell.levels and not hasCaster(spell) then
+        -- A later exact lookup may settle a previously unresolved observation.
+        if self.catalog[spell.id] then
+            self.catalog[spell.id] = nil
+            for i, id in ipairs(self.index) do
+                if id == spell.id then table.remove(self.index, i); break end
+            end
         end
-        if not caster then return end
+        return
     end
     if not self.catalog[spell.id] then
         self.index[#self.index + 1] = spell.id
@@ -45,16 +56,17 @@ function L:register(spell, force)
     end
     spell.find = spell.name:lower()
     self.catalog[spell.id] = spell
+    return spell
 end
 
 function L:resolve(id, source)
-    if not valid(id) or self.catalog[id] then return end
-    self:register(source.spell(id) or {id = id, name = "Unresolved spell #" .. id}, true)
+    if not valid(id) then return end
+    if self.catalog[id] then return self.catalog[id] end
+    return self:register(source.spell(id) or {id = id, name = "Unresolved spell #" .. id}, true)
 end
 
 function L:observe(r, source, focus)
-    if not r or not valid(r.id) then return end
-    self:resolve(r.id, source)
+    if not r or not self:resolve(r.id, source) then return end
     local old = self.data.scrolls[r.id]
     local mask = r.mask
     if old and old.mask and not mask and old.item == r.item then mask = old.mask end
@@ -67,25 +79,27 @@ function L:observe(r, source, focus)
         self.selected = r.id
         self:changed()
     end
+    return true
 end
 
 function L:record(actor, book, bags, source)
     local now = self.clock()
     local prev = self.data.people[actor.name] or {}
     local c = {name = actor.name, class = actor.class, level = actor.level, book = prev.book,
-        bookAt = prev.bookAt, bags = prev.bags, bagsAt = prev.bagsAt}
-    if self.noBook then c.book, c.bookAt = nil, nil end
+        bookAt = prev.bookAt, combatScanned = prev.combatScanned, bags = prev.bags, bagsAt = prev.bagsAt}
+    if self.noBook then c.book, c.bookAt, c.combatScanned = nil, nil, nil end
     if self.noBags then c.bags, c.bagsAt = nil, nil end
     if book then
-        for id in pairs(book) do self:resolve(id, source) end
-        c.book, c.bookAt = book, now
+        c.book, c.bookAt, c.combatScanned = {}, now, true
+        for id, origin in pairs(book) do
+            if self:resolve(id, source) then c.book[id] = origin end
+        end
     end
     if bags then
         c.bags, c.bagsAt = {}, now
         for id, r in pairs(bags) do
             r.id = id
-            self:observe(r, source)
-            c.bags[id] = r.count
+            if self:observe(r, source) then c.bags[id] = r.count end
         end
     end
     self.data.people[c.name] = c
@@ -98,8 +112,7 @@ function L:visit(m, source)
     local key = m.zone .. " / " .. m.name
     local stock, now = {}, self.clock()
     for _, r in ipairs(m.items) do
-        if valid(r.id) then
-            self:observe(r, source)
+        if self:observe(r, source) then
             local last = stock[r.id]
             if not last or (r.price and (not last.price or r.price < last.price)) then
                 stock[r.id] = {price = r.price, qty = r.qty, item = r.item, at = now}
@@ -138,6 +151,7 @@ function L:merge(remote)
             elseif key == "people" then
                 if (row.bookAt or 0) > (old.bookAt or 0) then
                     old.bookAt, old.book, old.level, old.class = row.bookAt, row.book, row.level, row.class
+                    old.combatScanned = row.combatScanned
                 end
                 if (row.bagsAt or 0) > (old.bagsAt or 0) then old.bagsAt, old.bags = row.bagsAt, row.bags end
             elseif key == "vendors" then
@@ -174,10 +188,21 @@ local function freshness(c, now)
     if now - c.bookAt >= DAY then return "Stale" end
 end
 
-local function status(s, c, now, mask)
+function L:isDiscipline(s)
+    return s.discipline or self.disciplines[s.id]
+end
+
+-- Legacy saves only covered spellbook slots. They can prove ownership but
+-- cannot establish that a discipline is missing.
+function L:needsCombatScan(s, c)
+    return not c.combatScanned and self:isDiscipline(s) and not (c.book and c.book[s.id])
+end
+
+function L:status(s, c, now, mask)
     if not s.levels or c.class > 16 then return "Unknown" end
     local n = required(s, c.class)
     if not n or (mask and mask > 0 and mask & (1 << (c.class - 1)) == 0) then return "Ineligible" end
+    if self:needsCombatScan(s, c) then return "Unknown" end
     local why = freshness(c, now)
     if why then return why end
     if c.book[s.id] then return "Already known" end
@@ -202,9 +227,10 @@ function L:inspect(v, q, id)
     if not s then return end
     local people = {}
     for _, c in pairs(self.data.people) do
-        local key = status(s, c, v.now, r and r.mask)
+        local key = self:status(s, c, v.now, r and r.mask)
         if not q.status or key == q.status then
-            people[#people + 1] = {name=c.name, class=c.class, level=c.level, at=c.bookAt,
+            people[#people + 1] = {name=c.name, class=c.class, level=c.level,
+                at=not self:needsCombatScan(s,c) and c.bookAt or nil,
                 required=required(s,c.class), status=key}
         end
     end
@@ -234,10 +260,13 @@ end
 
 function L:reindex()
     if not self.deferSort then self:sort() end
-    self.seen, self.alts, self.best = {}, {}, {}
+    self.seen, self.alts, self.best, self.disciplines = {}, {}, {}, {}
     for id in pairs(self.data.scrolls) do self.seen[id] = true end
     for _, c in pairs(self.data.people) do
-        for id in pairs(c.book or {}) do self.seen[id] = true end
+        for id, origin in pairs(c.book or {}) do
+            self.seen[id] = true
+            if origin == "discipline" then self.disciplines[id] = true end
+        end
         if c.name ~= self.actor.name then
             for id, count in pairs(c.bags or {}) do
                 local rows = self.alts[id] or {}
@@ -265,6 +294,7 @@ function L:row(s, vendor)
     local bags = not self.noBags and c and c.bags and (c.bags[id] or 0) or nil
     local e = self.data.list[id]
     return {id=id, name=s.name, icon=s.icon, itemIcon=item and item.icon, rank=s.rank,
+        discipline=self:isDiscipline(s),
         observed=self.seen[id] or false, vendor=vendor or self.best[id], bags=bags,
         alts=self.alts[id], qty=e and e.qty, done=e and e.done,
         need=e and not e.done and math.max(0, e.qty - (bags or 0)) or 0}
@@ -277,21 +307,27 @@ function L:view(q)
     local v = {server=self.actor.server, me=self.actor.name, now=self.clock(), progress=self.progress,
         listCount=0, cost=0, missingPrice=0, need=0, actual=0, total=0, error=self.error,
         characters={}, vendors={}, rows={}, ranks={}, character=c.name, class=c.class, level=c.level,
-        bookAt=c.bookAt, bagsAt=active.bagsAt, unavailable=freshness(c, self.clock())}
+        bookAt=c.bookAt, bagsAt=active.bagsAt, unavailable=freshness(c, self.clock()),
+        noCombat=c.book ~= nil and not c.combatScanned}
     for name, person in pairs(self.data.people) do
         v.characters[#v.characters+1] = {name=name, class=person.class}
     end
     table.sort(v.characters, function(a,b) return a.name < b.name end)
+    -- Old saves may contain spells that the current class table rules out.
     for key, m in pairs(self.data.vendors) do
-        if next(m.stock) then v.vendors[#v.vendors+1] = key end
+        for id in pairs(m.stock) do
+            if self.catalog[id] then v.vendors[#v.vendors+1] = key; break end
+        end
     end
     table.sort(v.vendors)
     for id, e in pairs(self.data.list) do
-        local price = self.best[id] and self.best[id].price
-        v.listCount = v.listCount + 1
-        local n = e.done and 0 or math.max(0, e.qty - (not self.noBags and active.bags and active.bags[id] or 0))
-        v.need = v.need + n
-        if price then v.cost = v.cost + n * price else v.missingPrice = v.missingPrice + n end
+        if self.catalog[id] then
+            local price = self.best[id] and self.best[id].price
+            v.listCount = v.listCount + 1
+            local n = e.done and 0 or math.max(0, e.qty - (not self.noBags and active.bags and active.bags[id] or 0))
+            v.need = v.need + n
+            if price then v.cost = v.cost + n * price else v.missingPrice = v.missingPrice + n end
+        end
     end
 
     local rows, rankSet = {}, {}
@@ -304,14 +340,14 @@ function L:view(q)
             local s = self.catalog[id]
             local level = required(s, c.class)
             if level and (not q.observed or self.seen[id]) then
-                if level <= c.level then
+                if level <= c.level and not self:needsCombatScan(s, c) then
                     v.total = v.total + 1
                     if not v.unavailable and c.book[id] then v.actual = v.actual + 1 end
                 end
                 local rank = s.rank or -1
                 if not rankSet[rank] then v.ranks[#v.ranks+1] = rank; rankSet[rank] = true end
                 if matches(s) and (not q.rank or rank == q.rank) and level >= (q.lo or 1) and level <= (q.hi or 254) then
-                    local key = status(s, c, v.now)
+                    local key = self:status(s, c, v.now)
                     if key == "Can learn" then key = "Missing" end
                     if key == "Already known" then key = "Known" end
                     if v.unavailable or not q.kind or q.kind == key then

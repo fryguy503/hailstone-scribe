@@ -70,6 +70,12 @@ function M.new(mq, h)
             local id = me.Book(i).ID()
             if spellId(id) then book[id] = true end
         end
+        -- Me.CombatAbility exposes the 300 sparse profile slots, including ranks
+        -- the window hides. Keep an exact ID once even if both lists contain it.
+        for i = 1, 300 do
+            local id = me.CombatAbility(i).ID()
+            if spellId(id) then book[id] = "discipline" end
+        end
         if me.Name() == p.name and unchanged(p) then return book end
         return nil
     end
@@ -145,18 +151,17 @@ function M.new(mq, h)
         local s = h.spell(id)
         if not s then return nil end
         local rank
-        -- Skip the additional TLO lookup for NPC effects and skills during a catalog pass.
-        if not s.is_skill then
-            for _, level in ipairs(s.class_level) do
-                if level > 0 and level < 255 then
-                    rank = mq.TLO.Spell(id).Rank()
-                    break
-                end
+        -- Both spells and disciplines can have ranks. Skip inaccessible effects.
+        for _, level in ipairs(s.class_level) do
+            if level > 0 and level < 255 then
+                rank = mq.TLO.Spell(id).Rank()
+                break
             end
         end
         return {
             id = id, name = s.name, icon = s.spell_icon, levels = s.class_level,
-            skill = s.is_skill, rank = rank,
+            -- Hailstone uses is_skill for combat abilities and category 27 for Disciplines.
+            discipline = s.is_skill or s.category == 27, rank = rank,
         }
     end
 

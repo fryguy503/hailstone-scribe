@@ -45,6 +45,9 @@ do
         assert(row.name == expected[i][1] and row.status == expected[i][2], row.name)
     end
     assert(v.people[1].required == 65 and v.people[3].required == 63)
+    assert(v.people[4].required == nil)
+    local wizard = l:view{tab="book", character="Wizard", hi=255}
+    assert(wizard.count == 0 and wizard.total == 0 and #wizard.ranks == 0)
     local known = l:view{tab="inspector", selected=1, status="Already known"}
     assert(#known.people == 1 and known.people[1].name == me.name)
     for _, i in ipairs({5, 6}) do
@@ -61,10 +64,46 @@ do
     assert(#unresolved.people == 6)
 end
 
+-- Level 255 rules out a class, even on a direct lookup or a previously saved scroll.
+do
+    local spells = {}
+    function spells.spell(id)
+        local levels = {}
+        for i = 1, 16 do levels[i] = 255 end
+        if id == 255 then levels[16] = 254 end
+        return {id=id, name="Ward "..id, levels=levels}
+    end
+    local l = Ledger.new(me, nil, clock)
+    l:record(me, {[20]=true}, {[21]={item=121,count=3}}, spells)
+    l:observe({id=22,item=122}, spells, true)
+    l:register(spells.spell(23), true)
+    l:visit({name="Ira", zone="Grove", items={{id=24,price=100},{id=255,price=12}}}, spells)
+    local v = l:view{tab="inspector", source="Catalog"}
+    assert(v.count == 1 and v.detail.id == 255 and l.focus == 0)
+    assert(not l.data.people.Aster.book[20] and not l.data.people.Aster.bags[21])
+    assert(not l.data.scrolls[21] and not l.data.scrolls[22] and not l.data.scrolls[24])
+    assert(not l.data.vendors["Grove / Ira"].stock[24])
+    assert(l:view{tab="shop", browse=true}.count == 1)
+    l:record(actor("Bryn", 16, 253), {}, {}, spells)
+    local book = l:view{tab="book", kind="Learn later", hi=255}
+    assert(book.count == 1 and book.rows[1].level == 254 and book.rows[1].id == 255)
+
+    l:merge({
+        scrolls={[25]={item=125,at=now}},
+        list={[25]={qty=3},[26]={qty=2},[255]={qty=1}},
+        vendors={["Port / Sol"]={name="Sol",zone="Port",at=now,stock={[25]={price=10,at=now}}}},
+    })
+    l:restore(spells)
+    local shop = l:view{tab="shop"}
+    assert(shop.count == 1 and shop.listCount == 1 and shop.need == 1)
+    assert(shop.cost == 12 and shop.missingPrice == 0 and #shop.vendors == 1)
+    assert(l:view{source="Vendors"}.count == 1 and l:view{tab="inspector"}.count == 1)
+end
+
 do
     local l = new()
     for id = 3, 15 do l:register(source.spell(id)) end
-    l:register({id=16, name="Skill", levels={[2]=30}, skill=true})
+    l:register({id=16, name="No metadata"})
     l:register({id=17, name="NPC", levels={[2]=255}})
     local v = l:view{tab="book", kind="Missing", rank=2, search="iCE", lo=65, hi=65}
     assert(v.total == 4 and v.actual == 1 and v.count == 1 and v.rows[1].id == 2)
@@ -86,6 +125,49 @@ do
     assert(roster.rosterPages == 2 and #roster.people == 2)
     local druid = l:view{tab="book", character="Druid1", kind="Missing", lo=50, hi=50}
     assert(druid.class == 6 and druid.total == 3 and druid.count == 1 and druid.rows[1].id == 3)
+end
+
+-- Old spellbook snapshots have no evidence for missing disciplines. Membership
+-- in Combat Abilities also identifies custom disciplines without the stock flag.
+do
+    local warrior = actor("Rook", 1, 65)
+    local alt = actor("Vale", 1, 65)
+    local saved = {people={Vale={name=alt.name,class=1,level=65,bookAt=now,book={[43]=true}}}}
+    local src = {spell=function(id)
+        return {id=id, name=id==43 and "Ward" or "Riposte", rank=id-39,
+            levels={[1]=id==44 and 255 or 60}, discipline=id==40 or id==41}
+    end}
+    local l = Ledger.new(warrior, saved, clock)
+    l:restore(src)
+    l:register(src.spell(41))
+    l:record(warrior, {[40]="discipline",[42]="discipline",[43]=true,[44]="discipline"}, {}, src)
+    local book = l:view{tab="book"}
+    assert(book.count==4 and book.total==4 and book.actual==3 and not l.catalog[44])
+    local missing = l:view{tab="book",kind="Missing"}
+    assert(missing.count==1 and missing.rows[1].id==41 and missing.rows[1].discipline)
+    local known = l:view{tab="book",kind="Known",rank=3}
+    assert(known.count==1 and known.rows[1].id==42 and known.rows[1].discipline)
+    local v = l:view{tab="inspector",selected=40}
+    assert(v.detail.discipline and v.people[1].status=="Already known")
+    assert(v.people[2].name=="Vale" and v.people[2].status=="Unknown" and not v.people[2].at)
+    local prior = l:view{tab="book",character="Vale",kind="Missing"}
+    assert(prior.noCombat and prior.total==1 and prior.actual==1 and prior.count==0)
+    assert(l:view{tab="book",character="Vale",search="42"}.rows[1].status=="Unknown")
+    l:record(warrior, nil, {}, src)
+    assert(l:view{tab="book",kind="Known"}.count==3)
+
+    local restored = Ledger.new(alt, l.data, clock)
+    restored:restore(src)
+    restored:register(src.spell(41)) -- Unobserved catalog entries return with the scan.
+    restored:record(alt, {}, {}, src)
+    assert(restored:view{tab="book",kind="Missing"}.count==4)
+    assert(restored:view{tab="inspector",selected=42}.detail.discipline)
+    assert(restored:view{tab="book",character="Rook",kind="Known"}.count==3)
+    restored:merge({people={Vale={name="Vale",class=1,level=65,bookAt=now+1,book={[43]=true}}}})
+    now = now + 1
+    assert(restored:view{tab="book"}.noCombat)
+    now = now + 86400
+    assert(restored:view{tab="inspector",selected=42,status="Stale"}.people[1].name=="Rook")
 end
 
 do

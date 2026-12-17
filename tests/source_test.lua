@@ -22,13 +22,23 @@ p.in_zone = true
 
 -- A missing slot still has a TLO proxy. Only the terminal call returns nil.
 local slots = { [1] = 77, [720] = 48001 }
+local combat = { [1] = 77, [2] = 0, [3] = 65534, [4] = 65535, [300] = 48002 }
 tlo.Me = { Name = value(p.name), Book = function(i)
     assert(i >= 1 and i <= 720)
     return { ID = value(slots[i]) }
+end, CombatAbility = function(i)
+    assert(i >= 1 and i <= 300)
+    return { ID = value(combat[i]) }
 end }
 local book = src.book()
-assert(book[77] and book[48001] and not book[1])
-slots = {}
+assert(book[77] == "discipline" and book[48001] and book[48002] == "discipline")
+assert(not book[1] and not book[0] and not book[65534] and not book[65535])
+combat = setmetatable({}, {__index=function(_, i)
+    if i == 300 then p.zone_id = 13 end
+end})
+assert(src.book() == nil)
+p.zone_id = 12
+slots, combat = {}, {}
 assert(next(src.book()) == nil)
 tlo.Me.Name = value(nil)
 assert(src.book() == nil)
@@ -57,17 +67,19 @@ assert(src.cursor() == nil)
 local ranks = 0
 function tlo.Spell(id)
     ranks = ranks + 1
-    assert(id == 77)
+    assert(id == 77 or id == 80 or id == 81)
     return { Rank = value(2) }
 end
 function h.spell(id)
     if id == 79 then return end -- the host returns no values for a missing record
-    return { name = "Test spell", spell_icon = 42, is_skill = id == 80,
+    return { name = "Test spell", spell_icon = 42, is_skill = id == 80, category = id == 81 and 27 or 0,
              class_level = { 255, 0, id == 78 and 255 or 63 } }
 end
 local spell = src.spell(77)
 assert(spell.id == 77 and spell.levels[3] == 63 and spell.icon == 42 and spell.rank == 2)
-assert(src.spell(78).rank == nil and src.spell(79) == nil and src.spell(80).skill and ranks == 1)
+assert(not spell.discipline and src.spell(78).rank == nil and src.spell(79) == nil and ranks == 1)
+local disc = src.spell(80)
+assert(disc.discipline and disc.rank == 2 and src.spell(81).discipline and ranks == 3)
 
 local npc, stockSize = 1000, 3
 local function offer(id, price, qty)
