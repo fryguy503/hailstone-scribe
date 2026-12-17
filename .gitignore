@@ -1,0 +1,5 @@
+.preview/
+local/
+dist/
+*.secret
+*.luac
