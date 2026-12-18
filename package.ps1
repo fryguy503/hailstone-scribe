@@ -12,7 +12,7 @@ foreach ($file in $files) {
 $tool = git -C $Client show "${Ref}:tools/make_addon.py"
 if ($LASTEXITCODE -ne 0 -or !$tool) { throw 'Cannot read the Hailstone packager' }
 $dest = Join-Path $PSScriptRoot 'dist'
-$tool | & $Python -B - --name scribe --kind script --version 0.1.2 --author fryguy503 `
+$tool | & $Python -B - --name scribe --kind script --version 0.2.0 --author fryguy503 `
     --caps read,ui,commands --required-tlos Me --suggested-tlos Merchant,Zone,Spell `
     --description 'Compare spells and disciplines across characters and plan scroll and tome purchases using observed prices.' `
     --dir (Join-Path $PSScriptRoot 'scribe') --out $dest

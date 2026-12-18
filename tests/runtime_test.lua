@@ -37,9 +37,10 @@ local source = {
 package.loaded.source = {new = function() return source end}
 local store = {}
 function store.load(scope) return clone(saved[scope] or {}) end
-local busy
+local busy, conflict
 function store.save(scope, row)
     if busy then return nil, "locked" end
+    if conflict then conflict=false; return nil, "conflict" end
     saved[scope]=clone(row)
     return true
 end
@@ -237,9 +238,78 @@ assert(key and not next(settings, key))
 settings[key] = {visible = "false"}
 restart()
 assert(bridge.revision()) -- only a boolean false can hide Scribe
+
+-- A removal belongs to the named alt in the current session. Keep it queued
+-- until the next pulse, even if the script was in the middle of a save.
+bind("characters")
+local roster = bridge.view({})
+local session = roster.query.session
+assert(roster.query.tab=="characters" and #roster.rows==2 and roster.me=="Kess")
+assert(roster.listCount==1 and not roster.readOnly)
+bridge.action(session, "display", 7, 107, 1)
+local alt = saved[actor.scope].people.Vell
+local me = saved[actor.scope].people.Kess
+bridge.action(session-1, "removeCharacter", "Vell", alt.bookAt, alt.bagsAt)
+bridge.action(session, "removeCharacter", "Kess", me.bookAt, me.bagsAt)
+bridge.action(session, "removeCharacter", "Missing")
+bridge.action(session, "removeCharacter", 7)
+pulse()
+roster = bridge.view(roster.query)
+assert(roster.query.tab=="characters" and #roster.rows==2)
+bridge.action(session, "removeCharacter", "Vell", alt.bookAt, alt.bagsAt-1)
+pulse()
+assert(#bridge.view(roster.query).rows==2 and bridge.view(roster.query).error:find("Vell"))
+bridge.action(session, "removeCharacter", "Vell", alt.bookAt, alt.bagsAt)
+assert(#bridge.view(roster.query).rows==2 and saved[actor.scope].people.Vell)
+-- A simultaneous save added a different alt. A busy folder delays the
+-- deletion through a zone change and the retry must merge both edits.
+local remote = saved[actor.scope]
+remote.people.Nell = clone(remote.people.Vell)
+remote.people.Nell.name = "Nell"
+busy, conflict = true, true
+actor.zone = actor.zone + 1
+pulse()
+assert(saved[actor.scope].people.Vell)
+busy = false
+pulse(12)
+local stored = saved[actor.scope]
+assert(not stored.people.Vell and stored.people.Kess and stored.people.Nell)
+assert(stored.list[9].qty==3 and stored.vendors["Hall / Teller"].stock[9].price==1150)
+restart()
+local stale = bridge.view({session=1,tab="book",character="Vell",role=6,page=3})
+assert(stale.character=="Kess" and stale.query.character=="Kess" and not stale.query.role and stale.page==1)
+-- Another session removed Nell. Updating our own book must not put her back.
+saved[actor.scope].people.Nell = nil
+conflict = true
+bind("refresh")
+pulse()
+assert(not saved[actor.scope].people.Nell)
+bind("characters")
+assert(#bridge.view({}).rows==1)
+actor.name = "Vell"
+pulse()
+assert(saved[actor.scope].people.Vell.book[7])
+actor.name = "Kess"
+pulse()
+bind("characters")
+roster = bridge.view({})
+assert(#roster.rows==2)
+-- A second session checked the target after the confirmation was shown.
+-- The pending removal cannot replace that newer snapshot on a conflict.
+alt = saved[actor.scope].people.Vell
+bridge.action(roster.query.session, "removeCharacter", "Vell", alt.bookAt, alt.bagsAt)
+alt.bookAt = t + 1
+alt.book[11] = true
+conflict = true
+pulse()
+local refreshed = bridge.view(roster.query)
+assert(#refreshed.rows==2 and refreshed.error:find("Vell") and saved[actor.scope].people.Vell.book[11])
+
 local before = writes
 actor.scope, actor.unsaved = "temporary", true
 pulse()
+bind("characters")
+assert(bridge.view({}).readOnly)
 bind()
 actor.zone = 4
 pulse()

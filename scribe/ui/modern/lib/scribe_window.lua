@@ -5,14 +5,16 @@ local C, F, API = T.color, T.font, hs.UI
 local v, q, revision, plugin, dirty = nil, {}, nil, nil, true
 local x0, y0, scale
 local pages = {}
+local removal
 local teal = {0.36,0.84,0.54,1}
 local orange = {1,0.64,0.40,1}
 local words = {"Can learn","Already known","Learn later","Ineligible","Stale","Unknown"}
 local colors = {["Can learn"]=teal, ["Already known"]=C.accent, Known=C.accent,
     ["Learn later"]=C.gold, Missing=C.gold, Ineligible=C.muted, Stale=orange, Unknown=C.faint}
-local tabs = {{"inspector","Scroll Inspector",163},{"book","Spellbook",135},
-    {"shop","Shopping List",180}}
+local tabs = {{"inspector","Scroll Inspector",163,"scroll"},{"book","Spellbook",135,"book"},
+    {"shop","Shopping List",180,"cart"},{"characters","Characters",148,"people"}}
 local bright = {primary=true}
+local danger = {danger=true}
 local disabled = {enabled=false}
 
 local function age(at)
@@ -146,6 +148,7 @@ local function combo(key,x,y,w,default,choices,label)
     return edited
 end
 local function go(tab,person,r)
+    removal = nil
     pages[q.tab] = q
     local nextQ = pages[tab] or {tab=tab}
     if person then nextQ = {tab=tab,character=person,kind="Missing"}
@@ -404,10 +407,71 @@ local function shop()
     pager(756,520,190,"page",v.page,v.pages)
 end
 
+local characterColumns = {{10,"Character"},{207,"Class"},{357,"Level"},{434,"Book checked"},{569,"Bags checked"}}
+local function canConfirm()
+    if dirty or v.readOnly or removal.name==v.me or removal.me~=v.me or removal.server~=v.server
+        or removal.search~=q.search or removal.page~=v.page then return false end
+    -- A refreshed page can reorder the rows or replace an old observation.
+    for _, p in ipairs(v.rows) do
+        if p.name==removal.name then return p.bookAt==removal.bookAt and p.bagsAt==removal.bagsAt end
+    end
+    return false
+end
+
+local function characters()
+    field("search",5,53,268,"Search characters by name")
+    text(295,56,v.count..(v.count==1 and " character" or " characters"),C.heading,F.normal)
+    pager(756,53,190,"page",v.page,v.pages)
+    if removal and not canConfirm() then removal=nil end
+    header(3,94,948,characterColumns)
+    for i,p in ipairs(v.rows) do
+        local y = 121 + 43*(i-1)
+        local active = p.name==v.me
+        local selected = removal and removal.name==p.name
+        if rowHit("character"..p.name,3,y,692,43,i,selected) then go("book",p.name); return end
+        text(13,y+14,p.name..(active and " (You)" or ""),C.text,F.small,188)
+        text(210,y+14,class(p.class),T.ClassColor(p.class) or C.heading,F.small,141)
+        text(360,y+14,p.level)
+        text(437,y+14,age(p.bookAt),C.muted)
+        text(572,y+14,age(p.bagsAt),C.muted)
+        if button("openBook"..p.name,705,y+8,117,27,"Spellbook") then go("book",p.name); return end
+        if active or v.readOnly or selected then
+            text(890,y+14,active and "Current" or selected and "Review below" or "Read only",
+                active and teal or selected and orange or C.faint,F.small,nil,"center")
+        elseif button("removeCharacter"..p.name,838,y+8,105,27,"Remove") then
+            removal = {name=p.name,bookAt=p.bookAt,bagsAt=p.bagsAt,me=v.me,server=v.server,
+                search=q.search,page=v.page, title="Remove "..p.name.." from Scribe?",
+                restore="Run Scribe on "..p.name.." again to add them back."}
+        end
+    end
+    if #v.rows==0 then text(13,152,"No matching characters.",C.muted) end
+    if removal then
+        local name = removal.name
+        rect(3,475,948,82,orange,0.085,6)
+        rect(3,475,3,82,orange,0.9,2)
+        text(18,484,removal.title,orange,F.normal,660)
+        text(18,509,"This clears only Scribe's saved book and bag data. Your game character stays intact.",C.text,F.small,660)
+        text(18,531,removal.restore,C.muted,F.small,660)
+        if button("cancelRemove",698,501,106,30,"Cancel") then
+            removal=nil
+        elseif button("confirmRemove"..name,815,501,120,30,"Remove",danger) then
+            local reviewed = removal
+            removal=nil
+            plugin.action(q.session,"removeCharacter",name,reviewed.bookAt,reviewed.bagsAt)
+        end
+    else
+        rect(5,478,943,1,C.ink,0.15)
+        symbol("people",13,501,C.heading)
+        text(36,500,"Characters on "..v.server,C.heading,F.normal,903)
+        text(13,529,"Run Scribe on another character here to include their spellbook and bags.",C.muted)
+    end
+end
+
 local hints = {
     inspector="Select a character to view their book. Inspect a scroll or tome to select it.",
     book="The class catalog includes spells and disciplines. Choose Observed spells to limit results to this server.",
-    shop="Prices and stock are last seen. Alt copies are not deducted. Hover a row for details."
+    shop="Prices and stock are last seen. Alt copies are not deducted. Hover a row for details.",
+    characters="Select a character to open their spellbook. You can only remove other characters from Scribe."
 }
 local function body()
     local x = 3
@@ -416,15 +480,16 @@ local function body()
         local active = original==t[1]
         if rowHit("tab"..t[1],x,0,t[3],32,nil,active) and not active then go(t[1]) end
         rect(x,0,t[3],32,active and C.accent or C.ink,active and 0.12 or 0.055,4)
-        symbol(t[1]=="inspector" and "scroll" or t[1]=="shop" and "cart" or "book",x+14,8,active and C.heading or C.muted)
+        symbol(t[4],x+14,8,active and C.heading or C.muted)
         text(x+t[3]/2+9,8,t[2]..(t[1]=="shop" and "  "..v.listCount or ""),active and C.text or C.muted,F.small,nil,"center")
         x = x+t[3]+5
     end
-    text(947,8,v.me.."    ·    "..v.server,C.heading,F.small,429,"right")
+    text(947,8,v.me.."    ·    "..v.server,C.heading,F.small,937-x,"right")
     rect(3,32,948,1,C.accent,0.38)
     if original~=q.tab then return end
     if original=="inspector" then inspector()
     elseif original=="book" then spellbook()
+    elseif original=="characters" then characters()
     else shop() end
     rect(3,567,948,1,C.ink,0.14)
     text(7,580,v.error or hints[original],v.error and orange or C.muted,F.tiny,702)
@@ -435,11 +500,12 @@ end
 return function(p)
     plugin = p
     local rev = plugin.revision()
-    if not rev then revision=nil; return end
+    if not rev then revision,removal=nil,nil; return end
     if rev~=revision or dirty then
         local nextView = plugin.view(q)
-        if not nextView then return end
-        if q.session~=nextView.query.session then pages={} end
+        if not nextView then removal=nil; return end
+        if q.session~=nextView.query.session then pages,removal={},nil end
+        if nextView.query.tab~="characters" then removal=nil end
         v,q,revision,dirty = nextView,nextView.query,rev,false
     end
     local io = ui.GetIO()
@@ -457,6 +523,6 @@ return function(p)
     end
     ui.End()
     style.Pop()
-    if open==false then action("close") end
+    if open==false then removal=nil; action("close") end
     return q.session
 end

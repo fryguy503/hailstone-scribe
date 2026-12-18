@@ -73,7 +73,7 @@ local function save(m)
         end
     end
     if ok then
-        m.dirty, m.edits = false, {}
+        m.dirty, m.edits, m.characterEdits = false, {}, {}
         if m.error then m.error = nil; m:changed() end
     elseif not m.error then
         m.error = "Save failed. Retrying."
@@ -90,7 +90,7 @@ local function start(actor)
     elseif not actor.unsaved then data, problem = store.load(actor.scope) end
     local m = Ledger.new(actor, data)
     m.deferSort = true
-    if waiting then m.edits = waiting.edits end
+    if waiting then m.edits, m.characterEdits = waiting.edits, waiting.characterEdits end
     if actor.unsaved or problem then
         m.readOnly = true
         m.error = actor.unsaved and "No saved server profile. Session only." or "Snapshot unreadable. Session only."
@@ -121,7 +121,7 @@ end
 mq.bind("/scribe", function(first, ...)
     local key = first and first:lower()
     if not key or key == "" then window("toggle")
-    elseif key == "book" or key == "shop" then open(key)
+    elseif key == "book" or key == "shop" or key == "characters" then open(key)
     elseif key == "refresh" then refresh = true; window("open")
     elseif key == "scan" then
         local n = tonumber((...))
@@ -154,8 +154,12 @@ h.ui_function("view", function(q)
         if q.tab == "book" then q.kind = "Missing" end
         if q.search ~= "" then q.source = "Catalog" end
         command = nil
-    elseif m.focus > (q.focus or 0) then
+    elseif q.tab ~= "characters" and m.focus > (q.focus or 0) then
         q = {tab="inspector", selected=m.selected, locate=m.selected}
+    end
+    -- A cached spellbook page may still point at a removed character.
+    if q.tab == "book" and q.character and not m.data.people[q.character] then
+        q.character, q.role, q.page = m.actor.name, nil, 1
     end
     q.focus, q.session = m.focus, session
     local v = m:view(q)
@@ -164,12 +168,18 @@ h.ui_function("view", function(q)
     v.query = q
     return v
 end)
-h.ui_function("action", function(epoch, action, id, item, icon)
+h.ui_function("action", function(epoch, action, id, ...)
     if not model or epoch ~= session then return end
     if action == "close" then window("close")
     elseif action == "refresh" then refresh = true
+    elseif action == "removeCharacter" then
+        if visible and type(id) == "string" and model.data.people[id] then
+            local bookAt, bagsAt = ...
+            pending[#pending+1] = {action, id, {bookAt=bookAt, bagsAt=bagsAt}}
+        end
     elseif action == "display" then
         if type(id) == "number" and id > 0 then
+            local item, icon = ...
             display = {id=id, item=item, icon=icon}
         end
     elseif type(id) == "number" then
@@ -184,7 +194,14 @@ local function poll()
     if windowDirty or retry then saveWindows() end
     local actor = src.identity()
     if model then
-        for _, edit in ipairs(pending) do model:edit(edit[1], edit[2]); saveSoon = true end
+        for _, edit in ipairs(pending) do
+            if edit[1] == "removeCharacter" then
+                if model:removeCharacter(edit[2], edit[3]) then saveSoon = true end
+            else
+                model:edit(edit[1], edit[2])
+                saveSoon = true
+            end
+        end
         pending = {}
     end
     if model and not same(actor, model.actor) then

@@ -23,8 +23,19 @@ Scribe is a Hailstone Lua add-on for the Modern UI. It compares scrolls and tome
 | `/scribe <name or ID>` | Find a spell in the class catalog or resolve an exact spell ID |
 | `/scribe book` | Open the missing-spell browser |
 | `/scribe shop` | Open the shopping list |
+| `/scribe characters` | Search saved characters, open their books or remove an alt |
 | `/scribe refresh` | Refresh the current observations and request a save |
 | `/scribe scan 90000` | Example for an extended server. Raise the session's catalog scan limit to 90,000 |
+
+## Manage characters
+
+Open **Characters** or type `/scribe characters`. Search by name to see each character’s class, level and last book and bag checks on this server. Select a row to open that character’s spellbook.
+
+To remove an alt, choose **Remove** beside their name. Check the name in the confirmation panel and choose **Remove** again or **Cancel**. To remove the character you’re playing, switch to another character on the same saved server profile and world first.
+
+Removal clears that alt’s saved spellbook, Combat Abilities and bag observations from Scribe. Your game character, other characters’ records, shopping list, vendor prices and window preferences stay intact. Running Scribe on the alt again adds them back.
+
+If you use several clients, update all of them and stop Scribe on the alt before removing it. A running copy can record the character again. If another client updates the book or bags during removal, review the updated record before trying again.
 
 ## Interpreting results
 

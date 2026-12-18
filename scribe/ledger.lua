@@ -11,7 +11,7 @@ function L.new(actor, saved, clock)
     end
     return setmetatable({
         actor = actor, data = saved, clock = clock or os.time, catalog = {}, index = {},
-        revision = 1, edits = {}, progress = 0, focus = 0, selected = 0
+        revision = 1, edits = {}, characterEdits = {}, progress = 0, focus = 0, selected = 0
     }, L)
 end
 
@@ -103,8 +103,35 @@ function L:record(actor, book, bags, source)
         end
     end
     self.data.people[c.name] = c
+    self.characterEdits[c.name] = true
     self.actor = actor
     self:changed(true)
+end
+
+local function sameChecks(a, b)
+    return a.bookAt == b.bookAt and a.bagsAt == b.bagsAt
+end
+
+local function reviewAgain(name)
+    return name.." was updated. Review the new record before removing it."
+end
+
+function L:removeCharacter(name, reviewed)
+    if self.readOnly or type(name) ~= "string" or name == self.actor.name then return false end
+    local c = self.data.people[name]
+    if not c then return false end
+    if reviewed and not sameChecks(c, reviewed) then
+        self.removalWarning = reviewAgain(name)
+        self:changed()
+        return false
+    end
+    self.removalWarning = nil
+    self.data.people[name] = nil
+    -- An observation marks the name true. For a removal keep the reviewed
+    -- timestamps in memory so a concurrent update can cancel the removal.
+    self.characterEdits[name] = {bookAt=c.bookAt, bagsAt=c.bagsAt}
+    self:changed(true)
+    return true
 end
 
 function L:visit(m, source)
@@ -144,10 +171,26 @@ end
 
 -- A simultaneous session may have saved another character, vendor, or list edit.
 function L:merge(remote)
+    -- A saved roster is a complete snapshot. Drop stale copies of removed alts,
+    -- but keep local observations and removals until this write succeeds.
+    if remote.people then
+        for name in pairs(self.data.people) do
+            if name ~= self.actor.name and not self.characterEdits[name] then
+                self.data.people[name] = remote.people[name]
+            end
+        end
+    end
     for _, key in ipairs({"people", "vendors", "scrolls"}) do
         for id, row in pairs(remote[key] or {}) do
             local old = self.data[key][id]
-            if not old then self.data[key][id] = row
+            if not old then
+                local removed = key == "people" and self.characterEdits[id]
+                if not removed then
+                    self.data[key][id] = row
+                elseif not sameChecks(row, removed) then
+                    self.data.people[id], self.characterEdits[id] = row, nil
+                    self.removalWarning = reviewAgain(id)
+                end
             elseif key == "people" then
                 if (row.bookAt or 0) > (old.bookAt or 0) then
                     old.bookAt, old.book, old.level, old.class = row.bookAt, row.book, row.level, row.class
@@ -301,6 +344,23 @@ function L:row(s, vendor)
 end
 
 function L:view(q)
+    if q.tab == "characters" then
+        -- Keep the manager independent of the spell catalog and item filters.
+        local rows, search = {}, (q.search or ""):lower()
+        for name, c in pairs(self.data.people) do
+            if search == "" or name:lower():find(search, 1, true) then
+                rows[#rows+1] = {name=name, class=c.class, level=c.level, bookAt=c.bookAt, bagsAt=c.bagsAt}
+            end
+        end
+        table.sort(rows, function(a,b) return a.name < b.name end)
+        local v = {server=self.actor.server, me=self.actor.name, now=self.clock(), progress=self.progress,
+            error=self.error or self.removalWarning, readOnly=self.readOnly or false, listCount=0, count=#rows}
+        for id in pairs(self.data.list) do
+            if self.catalog[id] then v.listCount = v.listCount + 1 end
+        end
+        v.rows, v.page, v.pages = page(rows, q.page, 8)
+        return v
+    end
     if self.indexRevision ~= self.revision then self:reindex() end
     local active = self.data.people[self.actor.name]
     local c = self.data.people[q.character] or active

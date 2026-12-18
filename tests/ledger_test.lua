@@ -163,7 +163,9 @@ do
     assert(restored:view{tab="book",kind="Missing"}.count==4)
     assert(restored:view{tab="inspector",selected=42}.detail.discipline)
     assert(restored:view{tab="book",character="Rook",kind="Known"}.count==3)
-    restored:merge({people={Vale={name="Vale",class=1,level=65,bookAt=now+1,book={[43]=true}}}})
+    -- The concurrent save kept Rook and updated Vale's book.
+    restored:merge({people={Rook=restored.data.people.Rook,
+        Vale={name="Vale",class=1,level=65,bookAt=now+1,book={[43]=true}}}})
     now = now + 1
     assert(restored:view{tab="book"}.noCombat)
     now = now + 86400
@@ -222,5 +224,47 @@ do
     assert(l.data.people.Aster.book[1] and l.data.people.Aster.bags[2] == 3)
     local list = l:view{tab="shop"}
     assert(list.count == 2 and list.need == 4 and list.missingPrice == 4)
+end
+-- Character management works before a single spell has been observed. Its
+-- paged bridge records must not send the spellbook or bag tables to the UI.
+do
+    local l = Ledger.new(me, nil, clock)
+    for i = 1, 9 do l:record(actor("Alt"..i, 6, 60+i), {}, {}, source) end
+    l:record(me, {}, {}, source)
+    local q = {tab="characters", search="aLT", page=2}
+    local v = l:view(q)
+    assert(v.pages==2 and v.count==9 and #v.rows==1 and v.rows[1].name=="Alt9")
+    local row = v.rows[1]
+    assert(row.class==6 and row.level==69 and row.bookAt==now and row.bagsAt==now)
+    assert(not row.book and not row.bags)
+    assert(l:view{tab="characters",search="["}.count==0)
+    assert(not l:removeCharacter(me.name) and not l:removeCharacter("Missing"))
+    l.readOnly = true
+    assert(l:view(q).readOnly and not l:removeCharacter("Alt9"))
+    l.readOnly = false
+    assert(l:removeCharacter("Alt9") and not l:removeCharacter("Alt9"))
+    v = l:view(q)
+    assert(v.page==1 and #v.rows==8 and v.rows[1].name=="Alt1")
+end
+
+do
+    local l, alt = new(), actor("Merrin", 6, 64)
+    l:record(alt, {[3]="discipline"}, {[2]={count=5, item=102}}, source)
+    l:record(me, nil, nil, source)
+    l:visit({name="Ira", zone="Grove", items={{id=2,price=250}}}, source)
+    l:edit("toggle", 2)
+    assert(l:view{tab="shop"}.rows[1].alts[1].name==alt.name)
+    assert(l:view{tab="inspector",selected=3}.detail.discipline)
+    l.dirty = false
+    assert(l:removeCharacter(alt.name) and l.dirty)
+    assert(not l.data.people.Merrin and l.data.people.Aster.book[1])
+    local v = l:view{tab="shop"}
+    assert(not v.rows[1].alts and v.rows[1].vendor.price==250 and v.rows[1].qty==1)
+    assert(l:view{tab="book",character=alt.name}.character==me.name)
+    assert(l:view{tab="inspector",source="Alt stock"}.count==0)
+    assert(#l:view{tab="inspector",selected=1}.people==1)
+    assert(l:view{tab="inspector",selected=3,source="Catalog"}.detail.discipline~=true)
+    l:record(alt, {[1]=true}, {}, source)
+    assert(l.data.people.Merrin.book[1] and not l.data.people.Merrin.book[3])
 end
 print("Scribe ledger tests passed")
