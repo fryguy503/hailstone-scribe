@@ -51,6 +51,10 @@ local roster = {Aelira = {book = {[102] = true, [105] = "discipline"}, combatSca
 assert(store.save(world, roster))
 local file = lastPath
 assert(file:match('^mock/settings/snapshot%-%x+%.lua$'))
+local windows = Store.new(mq, 'window')
+assert(windows.save(world, {visible = false}))
+assert(lastPath:match('^mock/settings/window%-%x+%.lua$'))
+assert(Store.new(mq, 'window').load(world).visible == false)
 roster.Aelira.seen = 43
 local loaded = assert(store.load(world))
 assert(loaded.Aelira.seen == 42 and loaded.Aelira.book[102])

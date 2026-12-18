@@ -1,13 +1,13 @@
--- One settings file per server. The full scope in the file guards against hash collisions.
+-- The full scope in each settings file guards against hash collisions.
 local lfs = require('lfs')
 local Store = {}
 
-local function filename(scope)
+local function filename(prefix, scope)
     local hash = 2166136261
     for i = 1, #scope do
         hash = ((hash ~ scope:byte(i)) * 16777619) & 0xffffffff
     end
-    return ('snapshot-%08x.lua'):format(hash)
+    return ('%s-%08x.lua'):format(prefix, hash)
 end
 
 local function read(path, scope)
@@ -24,11 +24,11 @@ local function read(path, scope)
     return record
 end
 
-function Store.new(mq)
+function Store.new(mq, prefix)
     local store, revisions = {}, {}
     local function pathFor(scope)
         assert(type(scope) == 'string' and scope ~= '', 'Missing server scope')
-        return mq.configDir .. '/' .. filename(scope)
+        return mq.configDir .. '/' .. filename(prefix or 'snapshot', scope)
     end
 
     function store.load(scope)

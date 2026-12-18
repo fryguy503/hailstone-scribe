@@ -6,7 +6,7 @@ Scribe is a Hailstone Lua add-on for the Modern UI. It compares scrolls and tome
 
 1. On Hailstone’s login screen open **Add-ons**. Paste `https://github.com/fryguy503/hailstone-scribe` into **Install from a link** and select **Look**.
 2. Review the permissions and choose **Install**. Enter the world using the Modern UI and run `/lua run scribe`.
-3. Use `/scribe` to toggle the window. Start the script on each character to save their spellbook, Combat Abilities and carried scrolls and tomes for later comparisons.
+3. Use `/scribe` to toggle the window. Scribe opens on first use and remembers whether you left it open or closed for each character on each saved server profile. Start the script on each character to save their spellbook, Combat Abilities and carried scrolls and tomes for later comparisons.
 
 [Release downloads](https://github.com/fryguy503/hailstone-scribe/releases/latest) · [Report an issue](https://github.com/fryguy503/hailstone-scribe/issues)
 
@@ -14,7 +14,7 @@ Scribe is a Hailstone Lua add-on for the Modern UI. It compares scrolls and tome
 
 1. Put the [scribe folder](scribe/) in your **Hailstone data folder** under `scripts/lua/`. The entry point must be `scripts/lua/scribe/init.lua`. Alternatively, extract the release ZIP into that exact folder. Keep the `ui/modern/` subfolder intact.
 2. Use Modern on a server that permits player scripts with `read`, `ui` and `commands`. Scribe requires the `Me` root for the book. Merchant offers, zone names and ranks also use `Merchant`, `Zone` and `Spell` when available. Server policy applies.
-3. In a zone run `/lua run scribe`. The window opens immediately. The script continues collecting observations when the window is closed. Use `/lua stop scribe` to stop it. Run it on each character whose book and carried scrolls you want to compare.
+3. In a zone run `/lua run scribe`. Use `/scribe` to reopen a closed window. The script continues collecting observations when the window is closed. Use `/lua stop scribe` to stop it. Run it on each character whose book and carried scrolls you want to compare.
 
 | Command | Result |
 | --- | --- |
@@ -37,6 +37,8 @@ Scribe is a Hailstone Lua add-on for the Modern UI. It compares scrolls and tome
 - **Freshness.** Books at least 24 hours old are stale. Missing data stays unknown. Neither establishes a missing spell. Inventory has a separate timestamp and covers general inventory and bags, excluding banks, shared banks and the cursor. The available class-level array covers the 16 stock classes.
 
 ## Local data
+
+Scribe saves window visibility on the next script update in a separate file under `scripts/config/scribe/`. Characters sharing a spell list can leave their windows in different states.
 
 The script stores observed IDs, quantities, character names, class and level, vendor quotes, timestamps and list edits in `scripts/config/scribe/`, grouped by saved server profile and world name. Unsaved profiles run in memory. A renamed profile starts a separate history. The script does not store addresses, account credentials, icon files or the client spell table.
 

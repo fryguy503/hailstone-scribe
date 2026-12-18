@@ -2,7 +2,8 @@
 local mq = require("mq")
 local h = require("hailstone")
 local src = require("source").new(mq, h)
-local store = require("storage").new(mq)
+local Storage = require("storage")
+local store, windows = Storage.new(mq), Storage.new(mq, "window")
 local Ledger = require("ledger")
 
 local model, session, visible = nil, 0, true
@@ -12,9 +13,51 @@ local scanLimit = 45000 -- Stock RoF2. Observations and direct lookups accept hi
 local nextSpell, nextBook, nextBags, nextVendor, nextSave, nextCursor
 local saveSoon, pending = false, {}
 local unsaved, retryAt = {}, 0
+local windowScope, windowDirty
+local early, pendingWindows = {}, {}
 
 local function same(a,b)
     return a and b and a.scope == b.scope and a.name == b.name and a.zone == b.zone
+end
+
+local function window(action)
+    -- A command can arrive before the first book scan finishes. Toggle the
+    -- character's restored choice, even if the previous character differed.
+    if not model then
+        early[#early+1] = action
+        return
+    end
+    local show = action == "open" or action == "toggle" and not visible
+    if show == visible then return end
+    visible = show
+    if not model.actor.unsaved then
+        pendingWindows[windowScope], windowDirty = show, true
+    end
+end
+
+local function restoreWindow(actor)
+    -- The ledger is shared between characters. A window belongs to just one.
+    local key = #actor.name .. ":" .. actor.name .. actor.scope
+    if key ~= windowScope then
+        windowScope = key
+        visible = pendingWindows[key]
+        if visible == nil then
+            local settings = not actor.unsaved and windows.load(key)
+            visible = not settings or settings.visible ~= false
+        end
+    end
+end
+
+local function saveWindows()
+    windowDirty = false
+    for key, show in pairs(pendingWindows) do
+        local settings = {visible = show}
+        local ok, err = windows.save(key, settings)
+        if not ok and err == "conflict" and windows.load(key) then
+            ok = windows.save(key, settings)
+        end
+        if ok and pendingWindows[key] == show then pendingWindows[key] = nil end
+    end
 end
 
 local function save(m)
@@ -60,22 +103,26 @@ local function start(actor)
     m:record(actor, book, bags, src)
     m:sort()
     unsaved[actor.scope] = nil
+    restoreWindow(actor)
     session, model = session + 1, m
+    for _, action in ipairs(early) do window(action) end
+    early = {}
     nextSpell, nextBook, nextBags = 1, os.time() + 10, os.time() + 4
     nextVendor, nextSave, nextCursor = 0, 0, 0
     lastCursor, display, pending = nil, nil, {}
 end
 
 local function open(tab, text)
-    visible, command = true, {tab = tab, search = text or ""}
+    window("open")
+    command = {tab = tab, search = text or ""}
     if model then model:changed() end
 end
 
 mq.bind("/scribe", function(first, ...)
     local key = first and first:lower()
-    if not key or key == "" then visible = not visible
+    if not key or key == "" then window("toggle")
     elseif key == "book" or key == "shop" then open(key)
-    elseif key == "refresh" then refresh = true; visible = true
+    elseif key == "refresh" then refresh = true; window("open")
     elseif key == "scan" then
         local n = tonumber((...))
         if n and n >= 45000 and n <= 1000000 then
@@ -119,7 +166,7 @@ h.ui_function("view", function(q)
 end)
 h.ui_function("action", function(epoch, action, id, item, icon)
     if not model or epoch ~= session then return end
-    if action == "close" then visible = false
+    if action == "close" then window("close")
     elseif action == "refresh" then refresh = true
     elseif action == "display" then
         if type(id) == "number" and id > 0 then
@@ -132,6 +179,9 @@ h.ui_function("action", function(epoch, action, id, item, icon)
 end)
 
 local function poll()
+    -- Save on the next pulse, outside the UI callback and before changing actors.
+    local retry = os.time() >= retryAt
+    if windowDirty or retry then saveWindows() end
     local actor = src.identity()
     if model then
         for _, edit in ipairs(pending) do model:edit(edit[1], edit[2]); saveSoon = true end
@@ -143,7 +193,7 @@ local function poll()
         if not save(previous) then unsaved[previous.actor.scope] = previous end
         command, request = nil, nil
     end
-    if os.time() >= retryAt then
+    if retry then
         for scope, waiting in pairs(unsaved) do
             if save(waiting) then unsaved[scope] = nil end
         end

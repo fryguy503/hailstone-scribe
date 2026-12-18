@@ -43,7 +43,15 @@ function store.save(scope, row)
     saved[scope]=clone(row)
     return true
 end
-package.loaded.storage = {new=function() return store end}
+local windows, settings, writes = {}, {}, 0
+function windows.load(key) return clone(settings[key] or {}) end
+function windows.save(key, row)
+    if busy then return nil, "locked" end
+    writes = writes + 1
+    settings[key] = clone(row)
+    return true
+end
+package.loaded.storage = {new=function(_, prefix) return prefix == "window" and windows or store end}
 local script = coroutine.create(assert(loadfile("scribe/init.lua")))
 local function pulse(seconds)
     t = t + (seconds or 1)
@@ -160,4 +168,82 @@ actor, denied = back, true
 pulse()
 local unknown = bridge.view({})
 assert(unknown.unavailable=="Unknown" and unknown.need==3)
+
+-- Recreate the entire script, keeping only the simulated config folder.
+local function restart()
+    script = coroutine.create(assert(loadfile("scribe/init.lua")))
+    pulse()
+end
+denied, cursor = false, nil
+settings, writes = {}, 0
+restart()
+local epoch = bridge.view({}).query.session
+assert(writes==0)
+bridge.action(epoch, "close")
+assert(not bridge.revision() and not bridge.view({}) and writes==0)
+actor.name = "Vell"
+pulse()
+assert(bridge.revision() and writes==1) -- close saved to Kess before the switch
+bridge.action(epoch, "close")
+assert(bridge.revision()) -- stale close cannot affect the new character
+actor.name = "Kess"
+actor.scope = "server-two"
+pulse()
+assert(bridge.revision())
+actor.scope = "server-one"
+restart()
+assert(not bridge.revision())
+actor.zone = 2
+pulse(60)
+assert(not bridge.revision() and writes==1)
+bind()
+pulse()
+restart()
+assert(bridge.revision() and writes==2)
+for _, arg in ipairs({"show", "book", "shop", "refresh", "Spell 7"}) do
+    bind()
+    pulse()
+    restart()
+    assert(not bridge.revision())
+    bind(arg)
+    pulse()
+    restart()
+    assert(bridge.revision())
+end
+
+-- A transient failure must not reshow the window when changing zones.
+busy = true
+bind()
+actor.zone = 3
+pulse()
+assert(not bridge.revision())
+busy = false
+pulse(12)
+restart()
+assert(not bridge.revision())
+-- A toggle sent before the player is available applies to the saved state.
+actor = nil
+restart()
+bind()
+actor = back
+pulse()
+assert(bridge.revision())
+pulse()
+restart()
+assert(bridge.revision())
+
+local key = next(settings)
+assert(key and not next(settings, key))
+settings[key] = {visible = "false"}
+restart()
+assert(bridge.revision()) -- only a boolean false can hide Scribe
+local before = writes
+actor.scope, actor.unsaved = "temporary", true
+pulse()
+bind()
+actor.zone = 4
+pulse()
+assert(not bridge.revision() and writes==before)
+restart()
+assert(bridge.revision() and writes==before)
 print("Scribe runtime tests passed")
